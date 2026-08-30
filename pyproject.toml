@@ -1,0 +1,83 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sync-md-gdocs"
+version = "1.0.0"
+description = "Sync repository Markdown files into native Google Docs"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Dmitriy Marmyshev" }]
+dependencies = [
+    "google-api-python-client>=2.130.0",
+    "google-auth>=2.29.0",
+    "google-auth-httplib2>=0.2.0",
+    "PyYAML>=6.0.1",
+]
+
+[project.scripts]
+sync-md-gdocs = "sync_md_gdocs.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "C4",  # comprehensions
+    "UP",  # pyupgrade
+    "SIM", # simplify
+    "RET", # return
+    "ARG", # unused arguments
+    "PTH", # use pathlib
+]
+ignore = [
+    "B008", # function call in default argument
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ARG001", "ARG002"]
+
+[tool.ruff.lint.isort]
+# `fakes` is a local test helper module, not a third-party package.
+known-first-party = ["sync_md_gdocs", "fakes"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["sync_md_gdocs"]
+mypy_path = "src"
+strict = true
+warn_unreachable = true
+disallow_untyped_decorators = false
+
+[[tool.mypy.overrides]]
+module = ["googleapiclient.*", "google.oauth2.*", "google.auth.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# `tests` is on the path so helper modules such as `fakes` import cleanly.
+pythonpath = ["src", "tests"]
+addopts = "-q --strict-markers"
+
+[tool.coverage.run]
+source = ["sync_md_gdocs"]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]

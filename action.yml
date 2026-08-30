@@ -1,0 +1,136 @@
+name: 'Sync Markdown to Google Docs'
+description: 'Convert and sync repository Markdown files into native Google Docs using the Google Drive API'
+author: 'Dmitriy Marmyshev'
+
+branding:
+  icon: 'file-text'
+  color: 'blue'
+
+inputs:
+  credentials:
+    description: >-
+      Google Service Account JSON key. Accepts either the raw JSON contents or a
+      base64-encoded copy of it. Always pass this from an encrypted secret.
+      Not required when `validate-only` is enabled.
+    required: false
+    default: ''
+
+  # ---------------------------------------------------------------------------
+  # Option 1 — configuration file / inline YAML (full feature set)
+  # ---------------------------------------------------------------------------
+  config:
+    description: >-
+      Inline YAML configuration. Highest precedence; when set, `config-file` and
+      all shorthand inputs are ignored.
+    required: false
+    default: ''
+  config-file:
+    description: >-
+      Path to the YAML sync configuration, relative to `working-directory`.
+      Used when it exists and no shorthand input is provided.
+    required: false
+    default: '.github/sync-markdown-to-google-docs.yml'
+
+  # ---------------------------------------------------------------------------
+  # Option 2 — shorthand inputs (no configuration file required)
+  # ---------------------------------------------------------------------------
+  directory:
+    description: >-
+      A single repository directory to sync with default settings.
+      Requires `folder-id`.
+    required: false
+    default: ''
+  folder-id:
+    description: >-
+      Target Google Drive folder ID. Used for `directory` and for any `files`
+      entry given without an explicit document ID.
+    required: false
+    default: ''
+  files:
+    description: >-
+      Newline-separated list of files to sync. Each line is either
+      `path/to/file.md=<googleDocId>` to update a specific document, or just
+      `path/to/file.md` to resolve the document by name inside `folder-id`.
+    required: false
+    default: ''
+  recursive:
+    description: 'Walk `directory` recursively. Shorthand mode only.'
+    required: false
+    default: 'true'
+  mirror-subfolders:
+    description: >-
+      Recreate the repository subfolder tree as Google Drive subfolders under
+      `folder-id`. Shorthand mode only.
+    required: false
+    default: 'false'
+  include:
+    description: 'Newline-separated glob patterns to include. Shorthand mode only.'
+    required: false
+    default: '**/*.md'
+  exclude:
+    description: 'Newline-separated glob patterns to exclude. Shorthand mode only.'
+    required: false
+    default: ''
+  title-from:
+    description: >-
+      How to derive each document title: `h1`, `filename`, `frontmatter` or
+      `path`. Shorthand mode only.
+    required: false
+    default: 'h1'
+
+  # ---------------------------------------------------------------------------
+  # Common behaviour
+  # ---------------------------------------------------------------------------
+  working-directory:
+    description: 'Root directory that all configuration paths are resolved against.'
+    required: false
+    default: '.'
+  dry-run:
+    description: >-
+      Resolve the full plan against Google Drive, reporting what would change
+      without writing anything. Requires credentials.
+    required: false
+    default: 'false'
+  validate-only:
+    description: >-
+      Validate the configuration and resolve every source file and document
+      title entirely offline. Google is never contacted and no credentials are
+      needed, which makes this suitable for pull requests from forks.
+    required: false
+    default: 'false'
+  only-changed:
+    description: >-
+      Sync only Markdown files changed in the current push or pull request,
+      determined with `git diff` against the event base SHA.
+    required: false
+    default: 'false'
+  fail-on-error:
+    description: 'Fail the step when one or more documents could not be synced.'
+    required: false
+    default: 'true'
+  log-level:
+    description: 'Logging verbosity: `debug`, `info`, `warning` or `error`.'
+    required: false
+    default: 'info'
+
+outputs:
+  result:
+    description: >-
+      JSON array of objects with `source`, `document_id`, `url`, `title` and
+      `action` for every processed entry.
+  synced-count:
+    description: 'Number of documents created or updated.'
+  created-count:
+    description: 'Number of documents created.'
+  updated-count:
+    description: 'Number of documents updated.'
+  skipped-count:
+    description: 'Number of files skipped.'
+  failed-count:
+    description: 'Number of files that failed to sync.'
+  validated-count:
+    description: 'Number of files validated offline (`validate-only` mode).'
+
+runs:
+  using: 'docker'
+  image: 'Dockerfile'

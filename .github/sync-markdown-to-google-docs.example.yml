@@ -1,0 +1,74 @@
+# Example configuration for marmyshev/sync-markdown-to-google-docs-action
+#
+# Copy this file to `.github/sync-markdown-to-google-docs.yml` in your
+# repository and replace the folder and document IDs with your own.
+#
+# Where to find the IDs:
+#   Folder   -> https://drive.google.com/drive/folders/<FOLDER_ID>
+#   Document -> https://docs.google.com/document/d/<DOCUMENT_ID>/edit
+
+version: 1
+
+# Applied to every entry below; each entry may override any of these.
+defaults:
+  # h1 | filename | frontmatter | path
+  title_from: h1
+  # `{title}`, `{path}`, `{filename}` and `{stem}` are substituted.
+  title_template: '{title}'
+  include:
+    - '**/*.md'
+  exclude:
+    - '**/node_modules/**'
+  # Remove the leading `---` YAML block; Drive would otherwise render it as text.
+  strip_frontmatter: true
+  # Rewrite relative Markdown links to absolute repository URLs so they still
+  # work inside a Google Doc. Leave empty to keep links untouched.
+  link_base_url: ''
+  # newest | error — what to do when several documents share the same title.
+  on_conflict: newest
+  # create | error — what to do when no document matches the title.
+  on_missing_target: create
+
+# ---------------------------------------------------------------------------
+# Directory sync: every Markdown file in a directory becomes a Google Doc
+# inside the target Drive folder.
+# ---------------------------------------------------------------------------
+directories:
+  - path: docs
+    folder_id: 1AbCdEfGhIjKlMnOpQrStUvWxYz
+    recursive: true
+    # Recreate the repository subfolder tree as Drive subfolders.
+    mirror_subfolders: true
+    include:
+      - '**/*.md'
+      - '**/*.markdown'
+    exclude:
+      - 'drafts/**'
+      - '_partials/**'
+    # Move Drive documents to the trash when their source file disappears.
+    # Destructive; keep disabled unless the folder is fully action-managed.
+    delete_orphans: false
+
+  - path: specs
+    folder_id: 1ZzYyXxWwVvUuTtSsRrQqPpOoNn
+    # Top level only, all documents flat in the target folder.
+    recursive: false
+    title_template: 'SPEC — {title}'
+
+# ---------------------------------------------------------------------------
+# File sync: individual Markdown files, each mapped to one Google Doc.
+# Every entry needs exactly one of `document_id` or `folder_id`.
+# ---------------------------------------------------------------------------
+files:
+  # Pinned document: always updated in place, so its URL never changes.
+  - path: README.md
+    document_id: 1QwErTyUiOpAsDfGhJkLzXcVbNm
+
+  # No ID yet: matched by title inside the folder, created if absent.
+  - path: architecture/overview.md
+    folder_id: 1AbCdEfGhIjKlMnOpQrStUvWxYz
+    title: 'Architecture Overview'
+
+  - path: CHANGELOG.md
+    document_id: 1AaBbCcDdEeFfGgHhIiJjKkLlMm
+    title_from: filename

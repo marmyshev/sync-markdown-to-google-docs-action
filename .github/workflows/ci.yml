@@ -1,0 +1,293 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, type-check and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: ruff check --output-format=github .
+
+      - name: Check formatting
+        run: ruff format --check .
+
+      - name: Type-check
+        run: mypy
+
+      - name: Test
+        run: pytest --cov --cov-report=term-missing --cov-report=xml
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  metadata:
+    name: Validate action.yml and the example config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install PyYAML
+
+      - name: Check that action.yml declares every documented input and output
+        run: |
+          python - <<'PY'
+          import sys
+
+          import yaml
+
+          with open("action.yml", encoding="utf-8") as handle:
+              action = yaml.safe_load(handle)
+
+          required_inputs = {
+              "credentials", "config", "config-file", "directory", "folder-id",
+              "files", "recursive", "mirror-subfolders", "include", "exclude",
+              "title-from", "working-directory", "dry-run", "validate-only",
+              "only-changed", "fail-on-error", "log-level",
+          }
+          required_outputs = {
+              "result", "synced-count", "created-count", "updated-count",
+              "skipped-count", "failed-count", "validated-count",
+          }
+
+          problems = []
+          missing_inputs = required_inputs - set(action.get("inputs", {}))
+          if missing_inputs:
+              problems.append(f"missing inputs: {sorted(missing_inputs)}")
+          missing_outputs = required_outputs - set(action.get("outputs", {}))
+          if missing_outputs:
+              problems.append(f"missing outputs: {sorted(missing_outputs)}")
+          if action.get("runs", {}).get("using") != "docker":
+              problems.append("runs.using must be 'docker'")
+          if not action.get("branding"):
+              problems.append("branding is required for the Marketplace listing")
+          if not action.get("description"):
+              problems.append("description is required for the Marketplace listing")
+
+          if problems:
+              print("\n".join(f"::error::{problem}" for problem in problems))
+              sys.exit(1)
+          print("action.yml looks good")
+          PY
+
+      - name: Check that the example config parses
+        run: |
+          PYTHONPATH=src python - <<'PY'
+          from pathlib import Path
+
+          from sync_md_gdocs.config import parse_config_yaml
+
+          text = Path(".github/sync-markdown-to-google-docs.example.yml").read_text()
+          config = parse_config_yaml(text)
+          print(
+              f"example config OK: {len(config.directories)} directories, "
+              f"{len(config.files)} files"
+          )
+          PY
+
+  smoke-shorthand:
+    name: Smoke test — shorthand inputs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create a fixture repository
+        run: |
+          mkdir -p fixture/docs/guides fixture/docs/drafts
+          printf '# Introduction\n\nHello.\n' > fixture/docs/intro.md
+          printf '# Setup Guide\n\nSteps.\n' > fixture/docs/guides/setup.md
+          printf '# Work In Progress\n' > fixture/docs/drafts/wip.md
+          printf '# Read Me\n\nRoot.\n' > fixture/README.md
+
+      - name: Run the action with shorthand inputs
+        id: sync
+        uses: ./
+        with:
+          working-directory: fixture
+          directory: docs
+          folder-id: fake-folder-id
+          mirror-subfolders: true
+          exclude: |
+            drafts/**
+          validate-only: true
+          log-level: debug
+
+      - name: Assert the plan matches the fixture
+        env:
+          RESULT: ${{ steps.sync.outputs.result }}
+        run: |
+          echo "validated: ${{ steps.sync.outputs.validated-count }}"
+          test "${{ steps.sync.outputs.failed-count }}" = "0"
+          # intro.md and guides/setup.md; drafts/wip.md is excluded.
+          test "${{ steps.sync.outputs.validated-count }}" = "2"
+          echo "$RESULT" | jq -e '.[] | select(.source == "docs/intro.md")' > /dev/null
+          echo "$RESULT" | jq -e '.[] | select(.title == "Setup Guide")' > /dev/null
+
+  smoke-files:
+    name: Smoke test — files shorthand with document IDs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create a fixture repository
+        run: |
+          mkdir -p fixture
+          printf '# Read Me\n' > fixture/README.md
+          printf '# Changelog\n' > fixture/CHANGELOG.md
+
+      - name: Run the action with the files shorthand
+        id: sync
+        uses: ./
+        with:
+          working-directory: fixture
+          files: |
+            README.md=fake-doc-1
+            CHANGELOG.md=fake-doc-2
+          validate-only: true
+
+      - name: Assert both documents were resolved
+        env:
+          RESULT: ${{ steps.sync.outputs.result }}
+        run: |
+          test "${{ steps.sync.outputs.failed-count }}" = "0"
+          test "${{ steps.sync.outputs.validated-count }}" = "2"
+          echo "$RESULT" | jq -e '.[] | select(.document_id == "fake-doc-1")' > /dev/null
+
+  smoke-config-file:
+    name: Smoke test — config file
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create a fixture repository and config
+        run: |
+          mkdir -p fixture/.github fixture/docs
+          printf '# Introduction\n\nHello.\n' > fixture/docs/intro.md
+          printf '# Read Me\n\nRoot.\n' > fixture/README.md
+          cat > fixture/.github/sync-markdown-to-google-docs.yml <<'YAML'
+          version: 1
+          defaults:
+            title_from: h1
+            title_template: '[docs] {title}'
+          directories:
+            - path: docs
+              folder_id: fake-folder-id
+          files:
+            - path: README.md
+              document_id: fake-document-id
+          YAML
+
+      - name: Run the action with a config file
+        id: sync
+        uses: ./
+        with:
+          working-directory: fixture
+          config-file: .github/sync-markdown-to-google-docs.yml
+          validate-only: true
+
+      - name: Assert the config file was honoured
+        env:
+          RESULT: ${{ steps.sync.outputs.result }}
+        run: |
+          test "${{ steps.sync.outputs.failed-count }}" = "0"
+          test "${{ steps.sync.outputs.validated-count }}" = "2"
+          # `title_template` from `defaults` must have been applied.
+          echo "$RESULT" | jq -e '.[] | select(.title == "[docs] Introduction")' > /dev/null
+
+  smoke-invalid:
+    name: Smoke test — invalid configuration fails cleanly
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the action with `directory` but no `folder-id`
+        id: sync
+        continue-on-error: true
+        uses: ./
+        with:
+          directory: docs
+          validate-only: true
+
+      - name: Assert the step failed
+        run: |
+          test "${{ steps.sync.outcome }}" = "failure"
+
+  docker:
+    name: Build the action image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: sync-markdown-to-google-docs:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Check the entrypoint reports missing configuration
+        run: |
+          set +e
+          # The underscored spelling is accepted alongside the dashed one that
+          # the runner produces, and is valid as a shell `-e` argument.
+          output="$(docker run --rm -e INPUT_VALIDATE_ONLY=true \
+            sync-markdown-to-google-docs:ci 2>&1)"
+          status=$?
+          set -e
+          echo "$output"
+          test "$status" -ne 0
+          echo "$output" | grep -q "no configuration found"
+
+      - name: Check the entrypoint validates a mounted repository
+        run: |
+          mkdir -p fixture/docs
+          printf '# Introduction\n' > fixture/docs/intro.md
+          output="$(docker run --rm \
+            -v "$PWD/fixture:/github/workspace" \
+            -w /github/workspace \
+            -e INPUT_VALIDATE_ONLY=true \
+            -e INPUT_DIRECTORY=docs \
+            -e INPUT_FOLDER_ID=fake-folder \
+            sync-markdown-to-google-docs:ci 2>&1)"
+          echo "$output"
+          echo "$output" | grep -q "1 validated"
