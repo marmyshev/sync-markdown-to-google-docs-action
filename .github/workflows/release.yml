@@ -2,7 +2,10 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    # Only full semver tags. `v*` would also match the floating major tag `v1`
+    # that this workflow itself moves, producing confusing runs whose version
+    # can never match `pyproject.toml`.
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
   workflow_dispatch:
     inputs:
       tag:
@@ -38,14 +41,36 @@ jobs:
           mypy
           pytest
 
-      - name: Check that the tag matches the package version
+      - name: Check the tag is well formed and matches the package version
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
-          version="${tag#v}"
+          # `workflow_dispatch` accepts free text, so the shape is validated here
+          # rather than relying on the push trigger's tag filter.
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::tag $TAG is not a semver tag such as v1.0.0 or v1.1.0-rc.1"
+            exit 1
+          fi
+
+          # Strip the leading `v` and any pre-release suffix before comparing.
+          version="${TAG#v}"
+          version="${version%%-*}"
           declared="$(python -c 'import tomllib,pathlib;print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')"
           echo "tag=$version pyproject=$declared"
           if [ "$version" != "$declared" ]; then
-            echo "::error::tag $tag does not match the version in pyproject.toml ($declared)"
+            echo "::error::tag $TAG does not match the version in pyproject.toml ($declared)"
+            exit 1
+          fi
+
+      - name: Check the tag exists and points at this commit
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          # `gh release create --verify-tag` fails late, after the image has
+          # already been published; catching it here keeps the run cheap.
+          git fetch --tags --force --quiet
+          if ! git rev-parse --verify --quiet "refs/tags/$TAG" > /dev/null; then
+            echo "::error::tag $TAG does not exist. Create and push it first: git tag $TAG && git push origin $TAG"
             exit 1
           fi
 
@@ -108,19 +133,43 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
+          # Idempotent: re-running the workflow, or re-pushing a tag, must not
+          # fail with "Release.tag_name already exists". An existing release
+          # already carries its generated notes, so it is left untouched.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::notice title=Release exists::$TAG is already released; leaving it unchanged."
+            exit 0
+          fi
+
+          # A pre-release tag such as v1.1.0-rc.1 must not become "latest".
+          prerelease=''
+          case "$TAG" in
+            *-*) prerelease='--prerelease' ;;
+          esac
+
           gh release create "$TAG" \
             --title "$TAG" \
             --generate-notes \
-            --verify-tag
+            --verify-tag \
+            $prerelease
 
       - name: Move the floating major tag
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           # Consumers pin `@v1`; point it at this release so they receive
-          # non-breaking updates automatically.
+          # non-breaking updates automatically. Pre-releases are skipped so
+          # `@v1` never resolves to a release candidate.
+          case "$TAG" in
+            *-*)
+              echo "::notice title=Major tag unchanged::$TAG is a pre-release; not moving the major tag."
+              exit 0
+              ;;
+          esac
+
           major="${TAG%%.*}"
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           git tag --force --annotate "$major" --message "Release $TAG"
-          git push --force origin "$major"
+          git push --force origin "refs/tags/$major"
+          echo "::notice title=Major tag moved::$major now points at $TAG"

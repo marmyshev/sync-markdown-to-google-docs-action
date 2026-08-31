@@ -638,6 +638,28 @@ INPUT_LOG_LEVEL=debug \
 
 Contributions are welcome. Please keep `ruff`, `mypy` and `pytest` clean.
 
+### Releasing
+
+The release workflow requires the tag to match `version` in
+[`pyproject.toml`](pyproject.toml), so bump the version first:
+
+```bash
+# 1. Bump `version` in pyproject.toml and update CHANGELOG.md, then commit.
+git commit -am 'Release v1.1.0'
+
+# 2. Tag and push. Pushing the tag triggers the release workflow.
+git tag v1.1.0
+git push origin main --tags
+```
+
+The workflow verifies the tag and version agree, publishes a multi-arch image to
+GHCR, creates the GitHub release with generated notes, and moves the floating
+`v1` tag so consumers pinned to `@v1` pick up the release.
+
+Re-running the workflow for an existing release is safe: the release step is
+idempotent and leaves an existing release untouched. Pre-release tags such as
+`v1.1.0-rc.1` are marked as pre-releases and do **not** move the `v1` tag.
+
 ## License
 
 [MIT](LICENSE)
