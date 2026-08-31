@@ -229,6 +229,37 @@ jobs:
           # `title_template` from `defaults` must have been applied.
           echo "$RESULT" | jq -e '.[] | select(.title == "[docs] Introduction")' > /dev/null
 
+  smoke-precedence:
+    name: Smoke test — shorthand does not shadow a config file
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create a fixture repository with a config file at the default path
+        run: |
+          mkdir -p fixture/.github fixture/docs
+          printf '# Introduction\n' > fixture/docs/intro.md
+          cat > fixture/.github/sync-markdown-to-google-docs.yml <<'YAML'
+          version: 1
+          directories:
+            - path: docs
+              folder_id: from-file
+          YAML
+
+      - name: Run the action with both a config file and shorthand inputs
+        id: sync
+        continue-on-error: true
+        uses: ./
+        with:
+          working-directory: fixture
+          directory: docs
+          folder-id: from-shorthand
+          validate-only: true
+
+      - name: Assert the ambiguity was rejected rather than silently resolved
+        run: |
+          test "${{ steps.sync.outcome }}" = "failure"
+
   smoke-invalid:
     name: Smoke test — invalid configuration fails cleanly
     runs-on: ubuntu-latest

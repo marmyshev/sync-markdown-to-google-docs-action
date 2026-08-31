@@ -197,6 +197,82 @@ def test_shorthand_requires_some_input() -> None:
 # -- precedence -------------------------------------------------------------
 
 
+def test_config_file_wins_when_only_defaulted_shorthand_is_present(tmp_path: Path) -> None:
+    """Regression: GitHub sets every declared input, including the defaults.
+
+    A run configured purely with `config-file` still arrives with
+    `INPUT_MIRROR-SUBFOLDERS=false`, `INPUT_RECURSIVE=true` and so on. Those
+    must not be mistaken for a deliberate choice of shorthand mode.
+    """
+    path = tmp_path / ".github" / "sync-markdown-to-google-docs.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "version: 1\ndirectories:\n  - path: docs\n    folder_id: from-file\n", encoding="utf-8"
+    )
+
+    config, source = resolve_config(
+        tmp_path,
+        env=github_env(
+            **{
+                "credentials": "",
+                "config": "",
+                "config-file": ".github/sync-markdown-to-google-docs.yml",
+                "directory": "",
+                "folder-id": "",
+                "files": "",
+                "recursive": "true",
+                "mirror-subfolders": "false",
+                "include": "**/*.md",
+                "exclude": "",
+                "title-from": "h1",
+                "working-directory": ".",
+                "dry-run": "false",
+                "validate-only": "true",
+                "only-changed": "false",
+                "fail-on-error": "true",
+                "log-level": "info",
+            }
+        ),
+    )
+    assert config.directories[0].folder_id == "from-file"
+    assert "config file" in source
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("recursive", "true"),
+        ("mirror-subfolders", "false"),
+        ("include", "**/*.md"),
+        ("title-from", "h1"),
+        ("directory", ""),
+        ("folder-id", ""),
+        ("files", ""),
+        ("exclude", ""),
+    ],
+)
+def test_defaulted_shorthand_inputs_are_not_treated_as_intent(
+    tmp_path: Path, name: str, value: str
+) -> None:
+    path = tmp_path / ".github" / "sync-markdown-to-google-docs.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text("version: 1\nfiles:\n  - path: a.md\n    document_id: d\n", encoding="utf-8")
+    _, source = resolve_config(tmp_path, env=github_env(**{name: value}))
+    assert "config file" in source
+
+
+def test_shorthand_defaults_match_action_yml() -> None:
+    """The declared defaults must stay in step with `action.yml`."""
+    import yaml
+
+    from sync_md_gdocs.inputs import SHORTHAND_INPUT_DEFAULTS
+
+    action = yaml.safe_load(Path("action.yml").read_text(encoding="utf-8"))
+    for name, expected in SHORTHAND_INPUT_DEFAULTS.items():
+        declared = action["inputs"][name].get("default", "")
+        assert str(declared) == expected, f"`{name}` default drifted from action.yml"
+
+
 def test_inline_config_wins(tmp_path: Path) -> None:
     inline = "version: 1\nfiles:\n  - path: a.md\n    document_id: inline-doc\n"
     config, source = resolve_config(tmp_path, env=env(config=inline))
@@ -240,13 +316,18 @@ def test_explicit_config_file_conflicts_with_shorthand(tmp_path: Path) -> None:
         )
 
 
-def test_default_config_file_does_not_conflict_with_shorthand(tmp_path: Path) -> None:
-    """An unset `config-file` keeps its default, which must not block shorthand."""
+def test_shorthand_never_silently_overrides_an_existing_config_file(tmp_path: Path) -> None:
+    """A committed config file must never be ignored without saying so."""
     path = tmp_path / ".github" / "sync-markdown-to-google-docs.yml"
     path.parent.mkdir(parents=True)
     path.write_text(
         "version: 1\ndirectories:\n  - path: docs\n    folder_id: from-file\n", encoding="utf-8"
     )
+    with pytest.raises(InputError, match="a configuration file already exists"):
+        resolve_config(tmp_path, env=env(directory="docs", **{"folder-id": "shorthand"}))
+
+
+def test_shorthand_is_used_when_the_default_config_file_is_absent(tmp_path: Path) -> None:
     config, source = resolve_config(
         tmp_path, env=env(directory="docs", **{"folder-id": "shorthand"})
     )

@@ -67,6 +67,14 @@ Initial release.
   actually produces (`INPUT_FOLDER-ID`, dashes preserved). The underscored
   spelling (`INPUT_FOLDER_ID`) is also accepted, which makes running the action
   directly from a shell straightforward.
+- Because the runner populates *every* declared input, a shorthand input only
+  counts as user intent when its value differs from the default declared in
+  `action.yml`. Otherwise a default such as `mirror-subfolders: 'false'` would
+  look like a deliberate choice and wrongly select shorthand mode over a
+  configuration file.
+- Supplying shorthand inputs alongside an available configuration is always an
+  error, including when the file merely sits at the default path, so a committed
+  configuration is never silently ignored.
 
 [Unreleased]: https://github.com/marmyshev/sync-markdown-to-google-docs-action/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/marmyshev/sync-markdown-to-google-docs-action/releases/tag/v1.0.0

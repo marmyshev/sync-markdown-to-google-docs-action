@@ -33,15 +33,27 @@ from .errors import InputError
 _TRUE_VALUES = frozenset({"true", "yes", "1", "on"})
 _FALSE_VALUES = frozenset({"false", "no", "0", "off", ""})
 
-_SHORTHAND_INPUTS: tuple[str, ...] = (
-    "directory",
-    "folder-id",
-    "files",
-    "mirror-subfolders",
-    "exclude",
-)
-
 DEFAULT_CONFIG_FILE = ".github/sync-markdown-to-google-docs.yml"
+
+#: Shorthand inputs and the defaults declared for them in ``action.yml``.
+#:
+#: GitHub populates *every* declared input, including those the caller left
+#: alone, so presence in the environment proves nothing. An input only signals
+#: user intent when its value differs from the declared default — otherwise a
+#: default such as ``mirror-subfolders: 'false'`` would look like a deliberate
+#: choice and wrongly select shorthand mode over a configuration file.
+#:
+#: Keep this in step with ``action.yml``; CI asserts that the two agree.
+SHORTHAND_INPUT_DEFAULTS: dict[str, str] = {
+    "directory": "",
+    "folder-id": "",
+    "files": "",
+    "recursive": "true",
+    "mirror-subfolders": "false",
+    "include": "**/*.md",
+    "exclude": "",
+    "title-from": "h1",
+}
 
 _LOG_LEVELS: tuple[str, ...] = ("debug", "info", "warning", "error")
 
@@ -188,25 +200,22 @@ def build_shorthand_config(env: dict[str, str] | None = None) -> dict[str, Any]:
 
 
 def _shorthand_inputs_in_use(env: dict[str, str] | None = None) -> list[str]:
-    """Names of shorthand inputs the user explicitly set to a non-default value.
+    """Names of shorthand inputs the caller set to something other than the default.
 
-    GitHub always populates every declared input, including those left at their
-    default, so presence alone proves nothing: only a value that differs from
-    the declared default counts as user intent.
+    See :data:`SHORTHAND_INPUT_DEFAULTS` for why the comparison against defaults
+    is required rather than a simple presence check.
     """
-    in_use = [name for name in _SHORTHAND_INPUTS if get_input(name, env=env)]
-
-    if get_input("include", env=env) not in ("", "**/*.md"):
-        in_use.append("include")
-    if get_input("title-from", env=env) not in ("", "h1"):
-        in_use.append("title-from")
-    if get_input("recursive", env=env).lower() not in ("", "true"):
-        in_use.append("recursive")
+    in_use: list[str] = []
+    for name, default in SHORTHAND_INPUT_DEFAULTS.items():
+        value = get_input(name, env=env)
+        if not value or value.lower() == default.lower():
+            continue
+        in_use.append(name)
     return in_use
 
 
 def _config_file_explicitly_set(env: dict[str, str] | None = None) -> bool:
-    """Whether the user chose a `config-file` other than the declared default."""
+    """Whether the caller chose a `config-file` other than the declared default."""
     value = get_input("config-file", env=env)
     return bool(value) and value != DEFAULT_CONFIG_FILE
 
@@ -233,11 +242,23 @@ def resolve_config(
     config_file_exists = config_path is not None and config_path.is_file()
 
     if shorthand:
-        if config_file_exists and _config_file_explicitly_set(env=env):
+        if config_file_exists:
+            # Silently ignoring a committed configuration would be a nasty
+            # surprise, so an overlap is always an error. The message differs
+            # because an explicit `config-file` is a stronger signal of intent
+            # than a file that merely happens to sit at the default path.
+            names = ", ".join(f"`{name}`" for name in sorted(set(shorthand)))
+            if _config_file_explicitly_set(env=env):
+                raise InputError(
+                    f"both `config-file` ({config_file}) and the shorthand input(s) "
+                    f"{names} were provided. Pick one: remove the shorthand inputs to "
+                    "use the file, or unset `config-file` to use the shorthand inputs."
+                )
             raise InputError(
-                f"both `config-file` ({config_file}) and the shorthand input(s) "
-                f"{', '.join(sorted(set(shorthand)))} were provided. Pick one: delete the "
-                "shorthand inputs to use the file, or unset `config-file`."
+                f"the shorthand input(s) {names} were provided, but a configuration "
+                f"file already exists at `{config_file}`. Pick one: remove the "
+                "shorthand inputs to use the file, or move/delete the file to use the "
+                "shorthand inputs."
             )
         return parse_config(build_shorthand_config(env=env)), "shorthand action inputs"
 

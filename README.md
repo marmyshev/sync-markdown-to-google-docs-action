@@ -137,9 +137,11 @@ precedence:
 | 2          | [`config-file`](#option-2-a-configuration-file) — a YAML file | Many entries, reviewed alongside code |
 | 3          | [shorthand inputs](#option-1-shorthand-inputs)                | The simple, common cases              |
 
-Combining an explicit configuration with shorthand inputs is rejected with a
-clear error rather than silently merged, so the effective configuration is never
-ambiguous.
+Only one mode may be active at a time. Supplying shorthand inputs while a
+configuration is also available — whether inline, via `config-file`, or simply
+present at the default path — is rejected with a clear error rather than
+silently merged or ignored. A committed configuration file is therefore never
+overridden without you being told.
 
 ### Option 1: shorthand inputs
 
