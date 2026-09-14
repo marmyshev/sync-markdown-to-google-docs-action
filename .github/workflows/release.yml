@@ -66,13 +66,23 @@ jobs:
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          # `gh release create --verify-tag` fails late, after the image has
-          # already been published; catching it here keeps the run cheap.
+          # Publishing the image before discovering a missing tag would waste a
+          # run, so this is checked in the gate rather than at release time.
           git fetch --tags --force --quiet
           if ! git rev-parse --verify --quiet "refs/tags/$TAG" > /dev/null; then
             echo "::error::tag $TAG does not exist. Create and push it first: git tag $TAG && git push origin $TAG"
             exit 1
           fi
+
+      - name: Check the release notes can be rendered
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          IMAGE: ${{ env.IMAGE_NAME }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Renders the exact body the release will use, so a missing changelog
+          # section fails the gate rather than publishing empty notes.
+          python scripts/release_notes.py "$TAG" --repo "$REPO" --image "$IMAGE"
 
   image:
     name: Build and publish the container image
@@ -128,48 +138,60 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Create the release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Prepare the release notes
+        id: meta
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          IMAGE: ${{ env.IMAGE_NAME }}
+          REPO: ${{ github.repository }}
         run: |
-          # Idempotent: re-running the workflow, or re-pushing a tag, must not
-          # fail with "Release.tag_name already exists". An existing release
-          # already carries its generated notes, so it is left untouched.
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "::notice title=Release exists::$TAG is already released; leaving it unchanged."
-            exit 0
-          fi
-
-          # A pre-release tag such as v1.1.0-rc.1 must not become "latest".
-          prerelease=''
+          # A tag containing `-` is a pre-release (v1.1.0-rc.1); it must not
+          # become "latest" nor move the floating major tag.
           case "$TAG" in
-            *-*) prerelease='--prerelease' ;;
+            *-*) prerelease=true ;;
+            *)   prerelease=false ;;
           esac
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "major=${TAG%%.*}" >> "$GITHUB_OUTPUT"
 
-          gh release create "$TAG" \
-            --title "$TAG" \
-            --generate-notes \
-            --verify-tag \
-            $prerelease
+          # Rendered in Python: a `run:` block has `${{ ... }}` interpolated
+          # before the shell executes, so the usage example could not otherwise
+          # contain literal workflow expressions.
+          python scripts/release_notes.py "$TAG" --repo "$REPO" --image "$IMAGE" \
+            > "$RUNNER_TEMP/release-notes.md"
+
+          echo '--- release notes ---'
+          cat "$RUNNER_TEMP/release-notes.md"
+
+      - name: Create or update the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: ${{ github.event.inputs.tag || github.ref_name }}
+          body_path: ${{ runner.temp }}/release-notes.md
+          # Appends GitHub's generated commit and contributor list to the body.
+          generate_release_notes: true
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.prerelease == 'false' }}
+          # This action updates an existing release rather than failing, which is
+          # what keeps the workflow re-runnable; `gh release create` returns
+          # HTTP 422 once a release exists for the tag.
 
       - name: Move the floating major tag
+        # Pre-releases are skipped so `@v1` never resolves to a release candidate.
+        if: steps.meta.outputs.prerelease == 'false'
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          MAJOR: ${{ steps.meta.outputs.major }}
         run: |
           # Consumers pin `@v1`; point it at this release so they receive
-          # non-breaking updates automatically. Pre-releases are skipped so
-          # `@v1` never resolves to a release candidate.
-          case "$TAG" in
-            *-*)
-              echo "::notice title=Major tag unchanged::$TAG is a pre-release; not moving the major tag."
-              exit 0
-              ;;
-          esac
-
-          major="${TAG%%.*}"
+          # non-breaking updates automatically.
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git tag --force --annotate "$major" --message "Release $TAG"
-          git push --force origin "refs/tags/$major"
-          echo "::notice title=Major tag moved::$major now points at $TAG"
+          git tag --force --annotate "$MAJOR" --message "Release $TAG"
+          git push --force origin "refs/tags/$MAJOR"
+          echo "::notice title=Major tag moved::$MAJOR now points at $TAG"

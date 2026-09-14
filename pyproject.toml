@@ -26,7 +26,7 @@ where = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["src", "tests"]
+src = ["src", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = [
@@ -50,13 +50,15 @@ ignore = [
 "tests/*" = ["ARG001", "ARG002"]
 
 [tool.ruff.lint.isort]
-# `fakes` is a local test helper module, not a third-party package.
-known-first-party = ["sync_md_gdocs", "fakes"]
+# Local helper modules, not third-party packages.
+known-first-party = ["sync_md_gdocs", "fakes", "extract_changelog", "release_notes"]
 
 [tool.mypy]
 python_version = "3.11"
-packages = ["sync_md_gdocs"]
-mypy_path = "src"
+# `files` rather than `packages` so the release helper scripts are checked too;
+# they gate publishing. The two options are mutually exclusive.
+files = ["src", "scripts"]
+mypy_path = "src:scripts"
 strict = true
 warn_unreachable = true
 disallow_untyped_decorators = false
@@ -67,12 +69,13 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# `tests` is on the path so helper modules such as `fakes` import cleanly.
-pythonpath = ["src", "tests"]
+# `tests` is on the path so helper modules such as `fakes` import cleanly;
+# `scripts` so the release helpers are importable by their tests.
+pythonpath = ["src", "tests", "scripts"]
 addopts = "-q --strict-markers"
 
 [tool.coverage.run]
-source = ["sync_md_gdocs"]
+source = ["sync_md_gdocs", "scripts"]
 branch = true
 
 [tool.coverage.report]

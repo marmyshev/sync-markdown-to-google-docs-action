@@ -10,6 +10,20 @@ updates automatically, or pin an exact release (`@v1.0.0`) for full immutability
 
 ## [Unreleased]
 
+### Changed
+
+- Release notes are now generated from this changelog. The release workflow uses
+  [`softprops/action-gh-release`](https://github.com/softprops/action-gh-release),
+  which creates *or updates* a release, so re-running a release no longer fails
+  with `HTTP 422: Release.tag_name already exists`.
+- The release body combines the changelog section for the version, a usage
+  snippet pinned to the tag, the container image reference, and GitHub's
+  auto-generated commit list. Preview it with
+  `python scripts/release_notes.py <tag> --repo <owner/name> --image <image>`.
+- Releasing now requires a changelog section for the version. The release notes
+  are rendered during the verification job, so a missing entry fails before
+  anything is published. Pre-release tags reuse their base version's section.
+
 ## [1.0.0] - 2025-01-01
 
 Initial release.
