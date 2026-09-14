@@ -640,11 +640,13 @@ Contributions are welcome. Please keep `ruff`, `mypy` and `pytest` clean.
 
 ### Releasing
 
-The release workflow requires the tag to match `version` in
-[`pyproject.toml`](pyproject.toml), so bump the version first:
+The release workflow refuses to publish unless the tag matches `version` in
+[`pyproject.toml`](pyproject.toml) **and** [`CHANGELOG.md`](CHANGELOG.md) has a
+section for it, because the release notes are built from that section:
 
 ```bash
-# 1. Bump `version` in pyproject.toml and update CHANGELOG.md, then commit.
+# 1. Bump `version` in pyproject.toml and add a `## [1.1.0]` section to
+#    CHANGELOG.md, then commit.
 git commit -am 'Release v1.1.0'
 
 # 2. Tag and push. Pushing the tag triggers the release workflow.
@@ -652,13 +654,29 @@ git tag v1.1.0
 git push origin main --tags
 ```
 
-The workflow verifies the tag and version agree, publishes a multi-arch image to
-GHCR, creates the GitHub release with generated notes, and moves the floating
-`v1` tag so consumers pinned to `@v1` pick up the release.
+The workflow then:
 
-Re-running the workflow for an existing release is safe: the release step is
-idempotent and leaves an existing release untouched. Pre-release tags such as
-`v1.1.0-rc.1` are marked as pre-releases and do **not** move the `v1` tag.
+1. **Verifies** — lint, types and tests, the tag shape, that the tag matches
+   `pyproject.toml`, that the tag exists, and that the release notes render.
+2. **Publishes** a multi-arch image to GHCR, tagged `1.1.0`, `1.1`, `1` and
+   `latest`.
+3. **Releases** — creates or updates the GitHub release, then moves the floating
+   `v1` tag so consumers pinned to `@v1` pick up the change.
+
+The release body combines the changelog section, a usage snippet pinned to the
+tag, the image reference, and GitHub's auto-generated commit and contributor
+list. Preview it locally before tagging:
+
+```bash
+python scripts/release_notes.py v1.1.0 \
+  --repo marmyshev/sync-markdown-to-google-docs-action \
+  --image ghcr.io/marmyshev/sync-markdown-to-google-docs-action
+```
+
+Re-running the workflow is safe — the release is created *or updated*, so a
+transient failure never leaves a version unreleasable. Pre-release tags such as
+`v1.1.0-rc.1` are marked as pre-releases, do **not** become `latest`, and do
+**not** move the `v1` tag; they reuse the `1.1.0` changelog section.
 
 ## License
 
